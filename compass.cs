@@ -1,7 +1,8 @@
 using System;
+using System.Reflection;
 using UnityEngine;
 
-namespace compass
+namespace Compass
 {
     // Duckov 로더가 찾는 엔트리 포인트
     public class ModBehaviour : Duckov.Modding.ModBehaviour
@@ -15,11 +16,11 @@ namespace compass
 
                 go.AddComponent<SimpleCompassHUD>();
 
-                Debug.Log("[Compass] ModBehaviour.OnAfterSetup - HUD 초기화 완료");
+                Debug.Log("[Compass] ModBehaviour.OnAfterSetup - HUD initialized");
             }
             catch (Exception ex)
             {
-                Debug.Log("[Compass] 초기화 예외: " + ex);
+                Debug.Log("[Compass] Init exception: " + ex);
             }
         }
     }
@@ -52,6 +53,11 @@ namespace compass
         private const float PixelsPerDegree = 4f;       // 1도당 픽셀 수 (넓이/민감도 조절)
         private const int MinorTickStep = 5;            // 작은 눈금 간격
         private const int MajorTickStep = 30;           // 큰 눈금 간격
+
+        // Reflection cache
+        private static FieldInfo _shoulderField;
+        private static object _shoulderInstance;
+        private static bool _shoulderInitialized = false;
 
         private void Awake()
         {
@@ -153,6 +159,20 @@ namespace compass
                 return;
             }
 
+            // Don't draw if not final pass
+            if (Event.current.type != EventType.Repaint)
+                return;
+            // Hide when active UI
+            if (Cursor.visible)
+                return;
+            // Hide when no camera is active
+            if (Camera.main == null || !Camera.main.enabled)
+                return;
+
+            // Hide when no 3rd person view mod loaded or loaded but switched to default isometric view
+            if (!IsShoulderCameraActive())
+                return;
+
             EnsureTextures();
 
             float yaw = Mathf.Repeat(_target.eulerAngles.y, 360f);
@@ -226,10 +246,10 @@ namespace compass
         private static string GetCardinalName(int angle)
         {
             int a = ((angle % 360) + 360) % 360;
-            if (a == 0) return "북";
-            if (a == 90) return "동";
-            if (a == 180) return "남";
-            if (a == 270) return "서";
+            if (a == 0) return "N";
+            if (a == 90) return "E";
+            if (a == 180) return "S";
+            if (a == 270) return "W";
             return null;
         }
 
@@ -262,6 +282,71 @@ namespace compass
             }
 
             GUI.color = old;
+        }
+
+        // -------- Reflection logic --------
+        private static void InitShoulderCamera()
+        {
+            if (_shoulderInitialized)
+                return;
+
+            _shoulderInitialized = true;
+
+            try
+            {
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    foreach (var type in asm.GetTypes())
+                    {
+                        if (type.Namespace == null || !type.Namespace.Contains("ShoulderSurfing"))
+                            continue;
+
+                        var field = type.GetField("shoulderCameraToggled",
+                            BindingFlags.Public |
+                            BindingFlags.NonPublic |
+                            BindingFlags.Static |
+                            BindingFlags.Instance);
+
+                        if (field != null)
+                        {
+                            _shoulderField = field;
+
+                            if (!field.IsStatic)
+                                _shoulderInstance = UnityEngine.Object.FindObjectOfType(type);
+
+                            Debug.Log("[Compass] Shoulder camera field found: " + type.FullName);
+                            return;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.Log("[Compass] Reflection error: " + ex);
+            }
+        }
+
+        private static bool IsShoulderCameraActive()
+        {
+            if (!_shoulderInitialized)
+                InitShoulderCamera();
+
+            if (_shoulderField == null)
+                return false;
+
+            try
+            {
+                if (!_shoulderField.IsStatic && _shoulderInstance == null)
+                {
+                    _shoulderInstance = UnityEngine.Object.FindObjectOfType(_shoulderField.DeclaringType);
+                }
+
+                return (bool)_shoulderField.GetValue(_shoulderInstance);
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 }
